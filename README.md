@@ -40,15 +40,21 @@ runs the regression and pushes the image to GHCR.
 
 ```
 scripts/regression.sh <image>
+scripts/acceptance.sh <image>
 ```
 
-The regression checks two things:
+`regression.sh` checks the two success signatures of the patch:
 
 * `CORR(A, B)` still computes the Pearson correlation coefficient - on the
   test points `(1,2)`, `(2,4)`, `(3,1)` it must return `-0.327327`;
 * `CORR` is now a plain identifier - a query against a nonexistent
   `CORR` table must fail with `-204 Table unknown`, not
   `-104 Token unknown`.
+
+`acceptance.sh` runs ten constructs that must work without quotes: a table
+and a column named `CORR`, aliases, a self-join, a subquery, a column named
+`corr`, an alias `corr`, and the `CORR(1, 2)` aggregate call. On vanilla
+5.0.4 every construct except the aggregate call fails with `-104`.
 
 ## Basic information
 
