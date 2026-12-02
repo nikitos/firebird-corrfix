@@ -1,0 +1,41 @@
+name: build
+
+on:
+  push:
+    tags: ['*']
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build
+        run: |
+          set -o pipefail
+          docker build -f docker/Dockerfile -t "ghcr.io/${{ github.repository }}:${{ github.ref_name }}" . 2>&1 | tee build.log
+
+      - name: Check parser integrity (btyacc conflict report)
+        run: |
+          # The patch must not change the parser: same conflict counts and
+          # table size as the unpatched v5.0.4 source.
+          grep -q "70 shift/reduce conflicts" build.log || { echo "FAIL: unexpected shift/reduce conflict count"; grep -o "[0-9]* shift/reduce conflicts" build.log | sort -u; exit 1; }
+          grep -q "27 reduce/reduce conflicts" build.log || { echo "FAIL: unexpected reduce/reduce conflict count"; grep -o "[0-9]* reduce/reduce conflicts" build.log | sort -u; exit 1; }
+          grep -q "YYTABLESIZE: 155753" build.log || { echo "FAIL: unexpected YYTABLESIZE"; grep -o "YYTABLESIZE: [0-9]*" build.log | sort -u; exit 1; }
+          echo "OK: btyacc 70 shift/reduce, 27 reduce/reduce, YYTABLESIZE: 155753"
+
+      - name: Regression
+        run: scripts/regression.sh "ghcr.io/${{ github.repository }}:${{ github.ref_name }}"
+
+      - name: Push
+        run: docker push "ghcr.io/${{ github.repository }}:${{ github.ref_name }}"

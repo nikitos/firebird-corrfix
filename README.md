@@ -7,6 +7,49 @@ Firebird is a relational database offering many ANSI SQL standard features that 
 
 The Firebird Project is a commercially independent project of C/C++ programmers, technical advisors and supporters developing and enhancing a multi-platform relational database management system based on the source code released by Inprise Corporation on 25 July, 2000.
 
+## corr-nonreserved patch (this branch)
+
+This branch is based on the `v5.0.4` tag and carries a one-line patch in
+`src/dsql/parse.y`: the reserved word `CORR` is added to the
+`non_reserved_word` list, so it can be used as an unquoted identifier
+(a table, column or alias named `CORR`). Compatibility in one line: only
+`CORR` changes its reserved status - every other reserved word stays
+reserved, and the `CORR(X, Y)` aggregate behaves exactly as before.
+Rationale, the exact patch and the build check are in
+[patches/](patches/README.md).
+
+Version: `5.0.4-corrfix` (base: upstream Firebird 5.0.4).
+
+### Docker image
+
+`docker/Dockerfile` compiles the engine inside the official
+`firebirdsql/firebird:5` image (Debian 13, ICU 76) and replaces only the
+engine files under `/opt/firebird`, so the runtime image stays on the same
+distribution and library versions as the official one.
+
+```
+docker build -f docker/Dockerfile -t firebird-corrfix .
+```
+
+The GitHub workflow (`.github/workflows/build.yml`) builds the image on
+tag push, verifies that the patch did not change the parser (`btyacc`:
+70 shift/reduce and 27 reduce/reduce conflicts, `YYTABLESIZE: 155753`),
+runs the regression and pushes the image to GHCR.
+
+### Verification
+
+```
+scripts/regression.sh <image>
+```
+
+The regression checks two things:
+
+* `CORR(A, B)` still computes the Pearson correlation coefficient - on the
+  test points `(1,2)`, `(2,4)`, `(3,1)` it must return `-0.327327`;
+* `CORR` is now a plain identifier - a query against a nonexistent
+  `CORR` table must fail with `-204 Table unknown`, not
+  `-104 Token unknown`.
+
 ## Basic information
 
 * https://www.firebirdsql.org/
