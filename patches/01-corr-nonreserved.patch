@@ -1,0 +1,12 @@
+diff --git a/src/dsql/parse.y b/src/dsql/parse.y
+index a803698616..3510d5671b 100644
+--- a/src/dsql/parse.y
++++ b/src/dsql/parse.y
+@@ -9228,6 +9228,7 @@ non_reserved_word
+ 	| TIMEZONE_NAME
+ 	| UNICODE_CHAR
+ 	| UNICODE_VAL
++	| CORR		// PATCH: un-reserved, чтобы CORR можно было использовать как имя таблицы без кавычек
+ 	;
+ 
+ %%

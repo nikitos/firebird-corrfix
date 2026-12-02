@@ -9228,6 +9228,7 @@ non_reserved_word
 	| TIMEZONE_NAME
 	| UNICODE_CHAR
 	| UNICODE_VAL
+	| CORR		// PATCH: un-reserved, чтобы CORR можно было использовать как имя таблицы без кавычек
 	;
 
 %%
