@@ -76,15 +76,29 @@ commit;
 create index IX_CORR on CORR (ID);
 create or alter view V_CORR as select id, a, b from CORR;
 select 'CHK11 ' || count(*) from V_CORR;
+-- isql consumes every ';' as a statement terminator (the rest of the line
+-- becomes the next statement), so a multi-line DDL block has to be wrapped
+-- in a custom terminator to reach the parser as one statement.
+set term @@;
 create or alter trigger TG_CORR for CORR active before insert position 0 as
 begin
-end;
+    if (new.ID is null) then new.ID = 1;
+end
+@@
+set term ;@@
+-- the @@-terminated DDL lands on the user transaction, not on the
+-- per-statement autocommit one, so it must be committed explicitly
+commit;
 select 'CHK12 ' || count(*) from rdb$triggers where rdb$trigger_name = 'TG_CORR';
+set term @@;
 create or alter procedure P_CORR returns (R varchar(20), N integer) as
 begin
     select cast(round(corr(A, B), 4) as varchar(20)), count(*) from CORR into :R, :N;
     suspend;
-end;
+end
+@@
+set term ;@@
+commit;
 select 'CHK13 ' || R || ',' || N from P_CORR;
 select 'CHK14 ' || corr from (select corr(A, B) as CORR from CORR) where CORR is not null;
 create database '/tmp/c.fdb' user 'SYSDBA' password 'masterkey' page_size 8192;
@@ -93,12 +107,14 @@ SQL
 echo "$out"
 
 echo "gbak round trip: backup of b.fdb -> gfix -replica none on c.fdb -> restore"
-docker exec "$C" /opt/firebird/bin/gbackup -b -C -user SYSDBA -password masterkey \
-    -source /tmp/b.fdb -target /tmp/backup.fbk 2>&1 || fail "gbak: backup -b of /tmp/b.fdb"
+# the engine ships the legacy "gbak" binary: backup and restore take the
+# database and the backup file as positional arguments
+docker exec "$C" /opt/firebird/bin/gbak -b /tmp/b.fdb /tmp/backup.fbk \
+    -user SYSDBA -password masterkey 2>&1 || fail "gbak: backup -b of /tmp/b.fdb"
 docker exec "$C" /opt/firebird/bin/gfix -replica none -user SYSDBA -password masterkey /tmp/c.fdb 2>&1 \
     || fail "gbak: gfix -replica none on /tmp/c.fdb"
-docker exec "$C" /opt/firebird/bin/gbackup -t -C -user SYSDBA -password masterkey \
-    -source /tmp/backup.fbk -target /tmp/c.fdb 2>&1 || fail "gbak: restore -t into /tmp/c.fdb"
+docker exec "$C" /opt/firebird/bin/gbak -replace /tmp/backup.fbk /tmp/c.fdb \
+    -user SYSDBA -password masterkey 2>&1 || fail "gbak: restore into /tmp/c.fdb"
 
 out2=$(docker exec -i "$C" /opt/firebird/bin/isql -q -user SYSDBA -password masterkey -i /dev/stdin 2>&1 <<'SQL'
 connect '/tmp/c.fdb' user 'SYSDBA' password 'masterkey';
