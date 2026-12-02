@@ -63,7 +63,7 @@ jobs:
             --build-arg OCI_REVISION="${GITHUB_SHA}" \
             --build-arg OCI_CREATED="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             -f docker/Dockerfile \
-            -t "ghcr.io/${{ github.repository }:${{ steps.meta.outputs.tag }}" . 2>&1 | tee build.log
+            -t "ghcr.io/${{ github.repository }}:${{ steps.meta.outputs.tag }}" . 2>&1 | tee build.log
 
       - name: Check parser integrity (btyacc conflict report)
         run: |
@@ -79,24 +79,24 @@ jobs:
           # Run the image filesystem as-is (no server start): the directory
           # must be absent or empty, otherwise the build-time lock files
           # from the base image are back in the image.
-          docker run --rm --entrypoint sh "ghcr.io/${{ github.repository }:${{ steps.meta.outputs.tag }}" \
+          docker run --rm --entrypoint sh "ghcr.io/${{ github.repository }}:${{ steps.meta.outputs.tag }}" \
             -c 'test -z "$(ls -A /tmp/firebird 2>/dev/null)"'
           echo "OK: /tmp/firebird is empty in the image"
 
       - name: Assert the -corrfix version marker
         run: |
-          out=$(docker run --rm --entrypoint /opt/firebird/bin/isql "ghcr.io/${{ github.repository }:${{ steps.meta.outputs.tag }}" -z 2>&1)
+          out=$(docker run --rm --entrypoint /opt/firebird/bin/isql "ghcr.io/${{ github.repository }}:${{ steps.meta.outputs.tag }}" -z 2>&1)
           echo "$out"
           echo "$out" | grep -q "corrfix" || { echo "FAIL: the version string has no -corrfix marker"; exit 1; }
           echo "OK: the engine reports the -corrfix version marker"
 
       - name: Regression
-        run: scripts/regression.sh "ghcr.io/${{ github.repository }:${{ steps.meta.outputs.tag }}"
+        run: scripts/regression.sh "ghcr.io/${{ github.repository }}:${{ steps.meta.outputs.tag }}"
 
       - name: Acceptance (patched engine, 16 checks)
         run: |
           set -o pipefail
-          scripts/acceptance.sh "ghcr.io/${{ github.repository }:${{ steps.meta.outputs.tag }}" 2>&1 | tee /tmp/acc-patched.txt
+          scripts/acceptance.sh "ghcr.io/${{ github.repository }}:${{ steps.meta.outputs.tag }}" 2>&1 | tee /tmp/acc-patched.txt
 
       - name: Acceptance (vanilla base image, negative control) and diff
         run: |
@@ -114,4 +114,4 @@ jobs:
 
       - name: Push
         if: steps.meta.outputs.push_image == 'true'
-        run: docker push "ghcr.io/${{ github.repository }:${{ steps.meta.outputs.tag }}"
+        run: docker push "ghcr.io/${{ github.repository }}:${{ steps.meta.outputs.tag }}"
