@@ -1,0 +1,13 @@
+# The build context is the repository tree itself (the engine source in
+# src/ already carries the corr-nonreserved patch and the version marker),
+# so the image is built from exactly what the branch contains. Keep the
+# context lean: drop VCS metadata and the non-build parts of the repo.
+.git
+.github
+docker
+scripts
+patches
+android
+CMakeLists.txt
+*.md
+.ghcache

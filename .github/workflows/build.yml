@@ -2,7 +2,10 @@ name: build
 
 on:
   push:
-    tags: ['*']
+    branches: ['*']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -14,6 +17,38 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Resolve image tag and push policy
+        id: meta
+        run: |
+          # Tag push: the tag itself, published. Manual dispatch: a
+          # manual-<sha> tag, published. Branch push / PR: a sha tag,
+          # built and tested but never pushed, so iterating on a branch
+          # does not create a stream of throwaway tags in the registry.
+          if [ "${GITHUB_EVENT_NAME}" = "push" ] && [[ "${GITHUB_REF" == refs/tags/* ]]; then
+            echo "tag=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+            echo "push_image=true" >> "$GITHUB_OUTPUT"
+          elif [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            echo "tag=manual-${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+            echo "push_image=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+            echo "push_image=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Verify the patch is present in the source tree
+        run: |
+          # The image is built from this tree (COPY . /src), so the patch
+          # must be in the committed source, not applied from a file.
+          grep -q "PATCH: un-reserved" src/dsql/parse.y || {
+            echo "FAIL: the CORR patch line is missing from src/dsql/parse.y - the image would be built from an unpatched tree";
+            exit 1;
+          }
+          grep -q '"-corrfix"' src/jrd/license.h || {
+            echo "FAIL: the -corrfix version marker is missing from src/jrd/license.h";
+            exit 1;
+          }
+          echo "OK: the build context carries the corr-nonreserved patch and the version marker"
+
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -23,7 +58,12 @@ jobs:
       - name: Build
         run: |
           set -o pipefail
-          docker build -f docker/Dockerfile -t "ghcr.io/${{ github.repository }}:${{ github.ref_name }}" . 2>&1 | tee build.log
+          docker build \
+            --build-arg OCI_SOURCE="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --build-arg OCI_REVISION="${GITHUB_SHA}" \
+            --build-arg OCI_CREATED="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            -f docker/Dockerfile \
+            -t "ghcr.io/${{ github.repository }:${{ steps.meta.outputs.tag }}" . 2>&1 | tee build.log
 
       - name: Check parser integrity (btyacc conflict report)
         run: |
@@ -34,11 +74,44 @@ jobs:
           grep -q "YYTABLESIZE: 155753" build.log || { echo "FAIL: unexpected YYTABLESIZE"; grep -o "YYTABLESIZE: [0-9]*" build.log | sort -u; exit 1; }
           echo "OK: btyacc 70 shift/reduce, 27 reduce/reduce, YYTABLESIZE: 155753"
 
-      - name: Regression
-        run: scripts/regression.sh "ghcr.io/${{ github.repository }}:${{ github.ref_name }}"
+      - name: Assert the image ships no stale /tmp/firebird state
+        run: |
+          # Run the image filesystem as-is (no server start): the directory
+          # must be absent or empty, otherwise the build-time lock files
+          # from the base image are back in the image.
+          docker run --rm --entrypoint sh "ghcr.io/${{ github.repository }:${{ steps.meta.outputs.tag }}" \
+            -c 'test -z "$(ls -A /tmp/firebird 2>/dev/null)"'
+          echo "OK: /tmp/firebird is empty in the image"
 
-      - name: Acceptance (ten unquoted-CORR constructs)
-        run: scripts/acceptance.sh "ghcr.io/${{ github.repository }}:${{ github.ref_name }}"
+      - name: Assert the -corrfix version marker
+        run: |
+          out=$(docker run --rm --entrypoint /opt/firebird/bin/isql "ghcr.io/${{ github.repository }:${{ steps.meta.outputs.tag }}" -z 2>&1)
+          echo "$out"
+          echo "$out" | grep -q "corrfix" || { echo "FAIL: the version string has no -corrfix marker"; exit 1; }
+          echo "OK: the engine reports the -corrfix version marker"
+
+      - name: Regression
+        run: scripts/regression.sh "ghcr.io/${{ github.repository }:${{ steps.meta.outputs.tag }}"
+
+      - name: Acceptance (patched engine, 16 checks)
+        run: |
+          set -o pipefail
+          scripts/acceptance.sh "ghcr.io/${{ github.repository }:${{ steps.meta.outputs.tag }}" 2>&1 | tee /tmp/acc-patched.txt
+
+      - name: Acceptance (vanilla base image, negative control) and diff
+        run: |
+          set -o pipefail
+          scripts/acceptance.sh "firebirdsql/firebird:5@sha256:24acfdbddafd361b623bc8e039929ca489eaa7f09d5a631b4ec02c91f046999c" > /tmp/acc-vanilla.txt 2>&1 || true
+          grep -q "Token unknown" /tmp/acc-vanilla.txt || {
+            echo "FAIL: the vanilla base did not fail with -104 Token unknown - the negative control is broken";
+            tail -40 /tmp/acc-vanilla.txt;
+            exit 1;
+          }
+          echo "OK: the vanilla base fails acceptance, as expected"
+          echo ""
+          echo "=== diff: vanilla base -> corrfix (what the patch changes) ==="
+          diff -u /tmp/acc-vanilla.txt /tmp/acc-patched.txt || true
 
       - name: Push
-        run: docker push "ghcr.io/${{ github.repository }}:${{ github.ref_name }}"
+        if: steps.meta.outputs.push_image == 'true'
+        run: docker push "ghcr.io/${{ github.repository }:${{ steps.meta.outputs.tag }}"

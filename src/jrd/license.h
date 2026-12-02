@@ -141,7 +141,9 @@
 #endif
 
 #ifndef FB_VERSION
-#define FB_VERSION      FB_PLATFORM "-" FB_BUILD_TYPE FB_MAJOR_VER "." FB_MINOR_VER "." FB_REV_NO "." FB_BUILD_NO FB_DEV_VERSION " " FB_BUILD_SUFFIX
+/* corrfix: mark the version string so this engine is distinguishable
+ * from a vanilla 5.0.4 in the server banner and in client -version output */
+#define FB_VERSION      FB_PLATFORM "-" FB_BUILD_TYPE FB_MAJOR_VER "." FB_MINOR_VER "." FB_REV_NO "." FB_BUILD_NO "-corrfix" FB_DEV_VERSION " " FB_BUILD_SUFFIX
 #endif
 
 #ifndef ISC_VERSION

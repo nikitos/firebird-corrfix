@@ -1,19 +1,29 @@
 #!/bin/bash
-# Acceptance check for the corr-nonreserved patch: the ten constructs that
-# must work with an unquoted CORR. On a vanilla 5.0.4 engine all of them
-# except the last one fail with -104 Token unknown; the last one
-# (select corr(1, 2) from rdb$database) must return NULL.
+# Acceptance check for the corr-nonreserved patch.
+#
+# CHK1-CHK10: the ten SQL constructs that must work with an unquoted CORR.
+# CHK11-CHK16: real ERP scenarios - index/view/trigger on a table named
+#   CORR, a stored procedure that aggregates from CORR with
+#   "into :r, :n", a subquery aliased CORR, a gbak round trip (backup,
+#   gfix -replica none, restore) and the qualified corr.corr(1, 2) call,
+#   which must keep failing (with -804 on the patched engine, -104 on a
+#   vanilla one) and must never succeed silently.
+#
+# On a vanilla 5.0.4 engine everything referencing an unquoted CORR fails
+# with -104 Token unknown, which is exactly the failure mode this script
+# uses as a negative control in CI.
+#
 # Usage: scripts/acceptance.sh <docker-image>
 #
-# All statements run in one isql session inside a container whose main
-# process is the Firebird server, so the test database in /tmp survives
-# between statements.
+# All statements run inside a container whose main process is the Firebird
+# server, so the test databases in /tmp survive between statements.
 set -u
 IMG=${1:?usage: acceptance.sh <docker-image>}
 
 C=corrfix-acc-$$
 cleanup() { docker rm -f "$C" >/dev/null 2>&1; }
 trap cleanup EXIT
+fail() { echo "FAIL: $1"; echo "$out" | tail -40; exit 1; }
 
 echo "Starting server container from $IMG"
 docker run -d --name "$C" "$IMG" >/dev/null || { echo "FAIL: docker run failed"; exit 1; }
@@ -57,11 +67,50 @@ select 'CHK8 ' || count(*) from (select corr_id from corr) corr;
 create table KT (corr integer);
 select 'CHK9 KT' || count(*) from KT;
 select 'CHK10 ' || coalesce(corr(1, 2), 'NULL-is-expected') from rdb$database;
+create database '/tmp/b.fdb' user 'SYSDBA' password 'masterkey' page_size 8192;
+create table CORR (ID integer, A integer, B integer);
+insert into CORR values (1, 1, 2);
+insert into CORR values (2, 2, 4);
+insert into CORR values (3, 3, 1);
+commit;
+create index IX_CORR on CORR (ID);
+create or alter view V_CORR as select id, a, b from CORR;
+select 'CHK11 ' || count(*) from V_CORR;
+create or alter trigger TG_CORR for CORR active before insert position 0 as
+begin
+end;
+select 'CHK12 ' || count(*) from rdb$triggers where rdb$trigger_name = 'TG_CORR';
+create or alter procedure P_CORR returns (R varchar(20), N integer) as
+begin
+    select cast(round(corr(A, B), 4) as varchar(20)), count(*) from CORR into :R, :N;
+    suspend;
+end;
+select 'CHK13 ' || R || ',' || N from P_CORR;
+select 'CHK14 ' || corr from (select corr(A, B) as CORR from CORR) where CORR is not null;
+create database '/tmp/c.fdb' user 'SYSDBA' password 'masterkey' page_size 8192;
 SQL
 )
 echo "$out"
 
-fail() { echo "FAIL: $1"; exit 1; }
+echo "gbak round trip: backup of b.fdb -> gfix -replica none on c.fdb -> restore"
+docker exec "$C" /opt/firebird/bin/gbackup -b -C -user SYSDBA -password masterkey \
+    -source /tmp/b.fdb -target /tmp/backup.fbk 2>&1 || fail "gbak: backup -b of /tmp/b.fdb"
+docker exec "$C" /opt/firebird/bin/gfix -replica none -user SYSDBA -password masterkey /tmp/c.fdb 2>&1 \
+    || fail "gbak: gfix -replica none on /tmp/c.fdb"
+docker exec "$C" /opt/firebird/bin/gbackup -t -C -user SYSDBA -password masterkey \
+    -source /tmp/backup.fbk -target /tmp/c.fdb 2>&1 || fail "gbak: restore -t into /tmp/c.fdb"
+
+out2=$(docker exec -i "$C" /opt/firebird/bin/isql -q -user SYSDBA -password masterkey -i /dev/stdin 2>&1 <<'SQL'
+connect '/tmp/c.fdb' user 'SYSDBA' password 'masterkey';
+select 'CHK15 ' || count(*) from CORR;
+select corr.corr(1, 2) from rdb$database;
+SQL
+)
+out="$out
+$out2"
+echo "---- second session (restored database) ----"
+echo "$out" | tail -8
+
 contains() { case "$out" in *"$1"*) return 0 ;; *) return 1 ;; esac; }
 
 contains "CHK1 2"          || fail "1. select count(*) from corr"
@@ -74,7 +123,14 @@ contains "CHK7 1"          || fail "7. select 1 as corr from rdb\$database"
 contains "CHK8 2"          || fail "8. select count(*) from (select corr_id from corr) corr"
 contains "CHK9 KT0"        || fail "9. create table KT (corr integer)"
 contains "CHK10 NULL-is-expected" || fail "10. select corr(1, 2) from rdb\$database must return NULL"
+contains "CHK11 3"         || fail "11. index + view on table CORR"
+contains "CHK12 1"         || fail "12. trigger for CORR visible in rdb\$triggers"
+contains "CHK13 -0.3273,3" || fail "13. procedure with corr(...) into :r, :n"
+contains "CHK14 -0.3273"   || fail "14. subquery aliased CORR with where corr is not null"
+contains "CHK15 3"         || fail "15. gbak restore of a dump containing table CORR"
+contains "Function unknown" || fail "16. qualified corr.corr(1, 2) must keep failing"
+contains "-804"            || fail "16. qualified corr.corr(1, 2) must fail with -804, not succeed"
 
 contains "Token unknown" && fail "the parser still reports -104 Token unknown for CORR"
 
-echo "PASS: all ten unquoted-CORR constructs work"
+echo "PASS: all CHK1-CHK16 passed"
