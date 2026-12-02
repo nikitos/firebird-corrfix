@@ -12,8 +12,14 @@ RUN apt-get update -qq \
  && rm -rf /var/lib/apt/lists/*
 RUN git -c core.autocrlf=false clone --depth 1 --branch ${FB_VERSION} https://github.com/FirebirdSQL/firebird.git /src
 COPY patches/01-corr-nonreserved.patch /tmp/
+# A native configure defaults to FB_TARGETS="Debug Release"; the image needs
+# exactly one target. Generate the build system without configuring, pin
+# FB_TARGETS to Release, then run configure - so no Debug target is built.
 RUN cd /src && git apply -v /tmp/01-corr-nonreserved.patch \
- && ./autogen.sh --enable-binreloc --prefix=/opt/firebird \
+ && NOCONFIGURE=1 ./autogen.sh \
+ && sed -i 's/^FB_TARGETS="Debug Release"$/FB_TARGETS="Release"/' configure \
+ && grep -q '^FB_TARGETS="Release"$' configure \
+ && ./configure --enable-binreloc --prefix=/opt/firebird \
  && make -j"$(nproc)" && make dist
 
 FROM ${FB_BASE}
