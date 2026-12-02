@@ -37,5 +37,8 @@ jobs:
       - name: Regression
         run: scripts/regression.sh "ghcr.io/${{ github.repository }}:${{ github.ref_name }}"
 
+      - name: Acceptance (ten unquoted-CORR constructs)
+        run: scripts/acceptance.sh "ghcr.io/${{ github.repository }}:${{ github.ref_name }}"
+
       - name: Push
         run: docker push "ghcr.io/${{ github.repository }}:${{ github.ref_name }}"

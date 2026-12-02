@@ -31,13 +31,23 @@ distribution and library versions as the official one.
 docker build -f docker/Dockerfile -t firebird-corrfix .
 ```
 
+The build configures a single target (Release): the native configure
+hardcodes a `Debug Release` pair, but the image needs only Release, so
+autogen is run with `NOCONFIGURE` and `FB_TARGETS` is pinned before the
+configure step. The image also drops the stale `/tmp/firebird` runtime
+state (lock, monitor and snapshot files) that the base image inherits from
+its build-time initialization; without that, the first connect to
+`security5.fdb` in a fresh container fails with `Database already opened
+with engine instance, incompatible with current`.
+
 In this fork the upstream `CI` workflow is disabled (renamed to
 `main.yml.disabled`): it builds a multi-platform, multi-target matrix that
 is not needed here. The only active workflow, `.github/workflows/build.yml`,
 builds the image on tag push, verifies that the patch did not change the
 parser (`btyacc`:
 70 shift/reduce and 27 reduce/reduce conflicts, `YYTABLESIZE: 155753`),
-runs the regression and pushes the image to GHCR.
+runs the regression and the acceptance suite, and pushes the image to
+GHCR.
 
 ### Verification
 

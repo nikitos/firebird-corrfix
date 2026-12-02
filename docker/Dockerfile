@@ -30,6 +30,13 @@ COPY --from=build --chown=firebird:firebird /src/gen/Release/firebird/lib/      
 COPY --from=build --chown=firebird:firebird /src/gen/Release/firebird/intl/        /opt/firebird/intl/
 COPY --from=build --chown=firebird:firebird /src/gen/Release/firebird/plugins/     /opt/firebird/plugins/
 COPY --from=build --chown=firebird:firebird /src/gen/Release/firebird/firebird.msg /opt/firebird/firebird.msg
+# The base image ships /tmp/firebird already populated with lock, monitor
+# and snapshot files left over from its build-time initialization. A fresh
+# container then starts a different engine instance, and the first connect
+# to security5.fdb fails with "Database already opened with engine
+# instance, incompatible with current". Drop the stale state so the first
+# start is clean; the server recreates the directory on demand.
+RUN rm -rf /tmp/firebird
 ENV FIREBIRD_VERSION=5.0.4-corrfix \
     FB_PATCH="corr-nonreserved: CORR added to non_reserved_word in src/dsql/parse.y"
 USER firebird

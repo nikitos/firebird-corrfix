@@ -2,37 +2,68 @@
 # Regression for the corr-nonreserved patch.
 # Usage: scripts/regression.sh <docker-image>
 #
-# The success signature is the type of the error, not the absence of one:
-# CORR must be recognized as an identifier, i.e. the query against the
-# (nonexistent) CORR table must fail with -204 "Table unknown", not
-# -104 "Token unknown". At the same time the CORR() aggregate must keep
-# working: on the test points (1,2),(2,4),(3,1) it returns -0.327327.
-
+# The image entrypoint starts the Firebird server only when the container
+# runs its default command, so the test uses a named container whose main
+# process is the server itself; every isql call runs inside that container,
+# which is also what keeps the test database in /tmp alive between calls.
 set -u
-IMG=$1
+IMG=${1:?usage: regression.sh <docker-image>}
 
-run() { docker run --rm --entrypoint /opt/firebird/bin/isql "$IMG" -q -user SYSDBA -password masterkey /tmp/t.fdb -i /dev/stdin; }
+C=corrfix-reg-$$
+cleanup() { docker rm -f "$C" >/dev/null 2>&1; }
+trap cleanup EXIT
 
-run <<'SQL' > /dev/null 2>&1
-create database '/tmp/t.fdb' user 'SYSDBA' password 'masterkey';
-SQL
+echo "Starting server container from $IMG"
+docker run -d --name "$C" "$IMG" >/dev/null || { echo "FAIL: docker run failed"; exit 1; }
 
-out=$(run <<'SQL' 2>&1
-set heading off;
-set count off;
-create table KT (id integer, a double precision, b double precision);
+echo "Waiting for the server to accept connections"
+ready=0
+for i in $(seq 1 90); do
+    docker exec "$C" rm -f /tmp/ready.fdb >/dev/null 2>&1
+    # A fresh create-database statement doubles as the readiness probe:
+    # it only succeeds once the server is up, and it does not touch
+    # security5.fdb, whose header in the base image still names the
+    # engine instance that baked it.
+    if docker exec -i "$C" /opt/firebird/bin/isql -q -user SYSDBA -password masterkey -i /dev/stdin >/dev/null 2>&1 <<'PROBE'
+create database '/tmp/ready.fdb' user 'SYSDBA' password 'masterkey' page_size 8192;
+PROBE
+    then
+        ready=1
+        break
+    fi
+    sleep 1
+done
+if [ "$ready" -ne 1 ]; then
+    echo "FAIL: the server did not become ready in 90 s"
+    exit 1
+fi
+
+out=$(docker exec -i "$C" /opt/firebird/bin/isql -q -user SYSDBA -password masterkey -i /dev/stdin 2>&1 <<'SQL'
+create database '/tmp/t.fdb' user 'SYSDBA' password 'masterkey' page_size 8192;
+create table KT (ID integer, A integer, B integer);
+insert into KT values (1, 1, 2);
+insert into KT values (2, 2, 4);
+insert into KT values (3, 3, 1);
 commit;
-insert into KT values (1, 1.0, 2.0);
-insert into KT values (2, 2.0, 4.0);
-insert into KT values (3, 3.0, 1.0);
-commit;
-select 'agg=' || coalesce(cast(round(corr(a, b), 6) as varchar(12)),'NULL') from KT;
+select 'agg=' || cast(corr(A, B) as numeric(18,6)) from KT;
 select 'ident=' || count(*) from CORR;
 SQL
 )
-
 echo "$out"
-echo "$out" | grep -q 'agg=-0.327327'   || { echo "FAIL: the CORR() aggregate is broken"; exit 1; }
-echo "$out" | grep -q 'Table unknown'     || { echo "FAIL: CORR is not accepted as an identifier"; exit 1; }
-echo "$out" | grep -q 'Token unknown'     && { echo "FAIL: CORR is still a reserved word"; exit 1; }
-echo "PASS: CORR() aggregate works and CORR is a plain identifier (-204, not -104)"
+
+status=0
+case "$out" in
+    *agg=-0.327327*) : ;;
+    *) echo "FAIL: the CORR() aggregate is broken"; status=1 ;;
+esac
+case "$out" in
+    *"Table unknown"*) : ;;
+    *) echo "FAIL: the unquoted table name CORR is not accepted"; status=1 ;;
+esac
+case "$out" in
+    *"Token unknown"*) echo "FAIL: the parser does not recognize the CORR keyword (it is still reserved)"; status=1 ;;
+esac
+if [ "$status" -eq 0 ]; then
+    echo "PASS: CORR works as an unquoted identifier and the CORR() aggregate is intact"
+fi
+exit "$status"
