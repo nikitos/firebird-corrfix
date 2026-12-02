@@ -24,10 +24,18 @@ jobs:
           # manual-<sha> tag, published. Branch push / PR: a sha tag,
           # built and tested but never pushed, so iterating on a branch
           # does not create a stream of throwaway tags in the registry.
-          if [ "${GITHUB_EVENT_NAME}" = "push" ] && [[ "${GITHUB_REF" == refs/tags/* ]]; then
-            echo "tag=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
-            echo "push_image=true" >> "$GITHUB_OUTPUT"
-          elif [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            case "$GITHUB_REF" in
+              refs/tags/*)
+                echo "tag=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+                echo "push_image=true" >> "$GITHUB_OUTPUT"
+                ;;
+              *)
+                echo "tag=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+                echo "push_image=false" >> "$GITHUB_OUTPUT"
+                ;;
+            esac
+          elif [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
             echo "tag=manual-${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
             echo "push_image=true" >> "$GITHUB_OUTPUT"
           else
