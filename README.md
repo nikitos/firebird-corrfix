@@ -31,8 +31,11 @@ distribution and library versions as the official one.
 docker build -f docker/Dockerfile -t firebird-corrfix .
 ```
 
-The GitHub workflow (`.github/workflows/build.yml`) builds the image on
-tag push, verifies that the patch did not change the parser (`btyacc`:
+In this fork the upstream `CI` workflow is disabled (renamed to
+`main.yml.disabled`): it builds a multi-platform, multi-target matrix that
+is not needed here. The only active workflow, `.github/workflows/build.yml`,
+builds the image on tag push, verifies that the patch did not change the
+parser (`btyacc`:
 70 shift/reduce and 27 reduce/reduce conflicts, `YYTABLESIZE: 155753`),
 runs the regression and pushes the image to GHCR.
 
